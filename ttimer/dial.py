@@ -4,12 +4,15 @@ from math import cos, pi, sin
 from pathlib import Path
 import os
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFont
 
-SIZE = 256
-CENTER = SIZE / 2
+SIZE = 200
+DESIGN_SIZE = 256
+CENTER = DESIGN_SIZE / 2
 RADIUS = 75
-HUB = 16
+HUB = 13
+HANDLE_RADIUS = 35
+HANDLE_HALF_WIDTH = 3.5
 RED = "#ff061b"
 CASE = "#303039"
 FACE = "#eeeef8"
@@ -26,7 +29,7 @@ class Dial:
     def __init__(self, size, scale=4):
         self.size = size
         self.scale = scale
-        side = SIZE * scale
+        side = DESIGN_SIZE * scale
         self.face = Image.new("RGB", (side, side), CASE)
         draw = ImageDraw.Draw(self.face)
 
@@ -60,38 +63,41 @@ class Dial:
         scale = self.scale
         center = int(CENTER * scale)
 
-        def circle(radius, dy=0):
+        def circle(radius):
             r = int(radius * scale)
-            y = center + int(dy * scale)
-            return center - r, y - r, center + r, y + r
+            return center - r, center - r, center + r, center + r
 
         if seconds >= 3600:
             draw.ellipse(circle(RADIUS), fill=RED)
         elif seconds > 0:
             draw.pieslice(circle(RADIUS), -90 - seconds / 10, -90, fill=RED)
         face.paste(self.marks, mask=self.marks)
-        x, y = point(seconds / 60, RADIUS + 1)
-        tip = round(x * scale), round(y * scale)
-        # Only the central dial casts a shadow.
-        margin = int((CENTER - RADIUS - 10) * scale)
-        shadow = Image.new("L", (face.width - 2 * margin, face.height - 2 * margin))
-        shade = ImageDraw.Draw(shadow)
-        shade.line((center - margin, center - margin + 2 * scale,
-                    tip[0] - margin, tip[1] - margin + 2 * scale), fill=55, width=4 * scale)
-        shade.ellipse(tuple(v - margin for v in circle(HUB + 1, 4)), fill=100)
-        face.paste("#241423", (margin, margin, face.width - margin, face.height - margin),
-                   shadow.filter(ImageFilter.GaussianBlur(2 * scale)))
-        draw.line((center, center, *tip), fill="#fffdfa", width=3 * scale)
-        draw.ellipse(circle(HUB), fill="#c3c2c7")
-        draw.ellipse(circle(HUB - 0.5, -1), fill="#fffefa")
-        draw.ellipse(circle(HUB - 2), fill="#f7f6f2")
+        # Local coordinates along and across the rotating handle.
+        dx, dy = point(seconds / 60, 1)
+        dx, dy = dx - CENTER, dy - CENTER
+
+        def knob_point(length, offset):
+            return (round(center + scale * (length * dx - offset * dy)),
+                    round(center + scale * (length * dy + offset * dx)))
+
+        length = HANDLE_RADIUS - HANDLE_HALF_WIDTH
+        end_x, end_y = knob_point(length, 0)
+        for inset, color in ((0, INK), (1, "#404047"), (1.5, "#28282f")):
+            width = HANDLE_HALF_WIDTH - inset
+            r = width * scale
+            edge = [(8, width + 6), (13, width + 1), (16, width), (length, width)]
+            outline = edge + [(x, -y) for x, y in reversed(edge)]
+            draw.polygon([knob_point(x, y) for x, y in outline], fill=color)
+            draw.ellipse((end_x - r, end_y - r, end_x + r, end_y + r), fill=color)
+            draw.ellipse(circle(HUB - inset), fill=color)
+
         if playing:
             for x in (-4, 1):
-                draw.rounded_rectangle((center + x * scale, center - 5 * scale,
-                                        center + (x + 3) * scale, center + 5 * scale),
-                                       scale, fill="#777780")
+                draw.rectangle((center + x * scale, center - 5 * scale,
+                                center + (x + 3) * scale - 1, center + 5 * scale - 1),
+                               fill="white")
         elif seconds:
             draw.polygon([(center - 3 * scale, center - 5 * scale),
-                          (center + 5 * scale, center),
-                          (center - 3 * scale, center + 5 * scale)], fill="#777780")
+                          (center + 6 * scale, center),
+                          (center - 3 * scale, center + 5 * scale)], fill="white")
         return face.resize((self.size, self.size), Image.Resampling.LANCZOS)

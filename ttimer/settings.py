@@ -9,7 +9,7 @@ import xml.etree.ElementTree as xml
 
 LOCAL = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
 DATA = LOCAL / "TTimer"
-CHANNELS = ("Seconds", "Minutes", "Finish")
+CHANNELS = ("Seconds", "Minutes", "FiveMinutes", "Finish")
 MAX_VOLUME = 200
 
 
@@ -45,13 +45,15 @@ def save_window(x, y, zoom, pinned):
 
 
 def load_sounds():
+    defaults = [Channel(volume=100 if name != "Finish" else 50) for name in CHANNELS]
     try:
         document = xml.parse(DATA / "sounds.xml").getroot()
         result = []
-        for name in CHANNELS:
+        for name, default in zip(CHANNELS, defaults):
             node = document.find(name)
             if node is None:
-                raise ValueError("Invalid sound settings")
+                result.append(default)
+                continue
             result.append(Channel(
                 node.findtext("Enabled", "false").lower() == "true",
                 max(0, min(MAX_VOLUME, int(node.findtext("Volume", "50")))),
@@ -59,7 +61,7 @@ def load_sounds():
             ))
         return result
     except (OSError, ValueError, xml.ParseError):
-        return [Channel() for _ in CHANNELS]
+        return defaults
 
 
 def save_sounds(channels):
@@ -70,14 +72,3 @@ def save_sounds(channels):
         xml.SubElement(node, "Volume").text = str(channel.volume)
         xml.SubElement(node, "FilePath").text = channel.path
     atomic_write(DATA / "sounds.xml", xml.tostring(document, encoding="utf-8", xml_declaration=True))
-
-
-def load_ratchet():
-    try:
-        return (DATA / "dial.txt").read_bytes() != b"off"
-    except OSError:
-        return True
-
-
-def save_ratchet(enabled):
-    atomic_write(DATA / "dial.txt", b"on" if enabled else b"off")

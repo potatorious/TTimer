@@ -4,7 +4,7 @@ from array import array
 import ctypes as c
 from ctypes import wintypes as w
 from math import exp, pi, sin
-from queue import Empty, Queue
+from collections import deque
 from random import Random
 from pathlib import Path
 from threading import Event, Thread
@@ -14,7 +14,7 @@ RATE = 44100
 FRAME_BYTES = 2
 MAX_SECONDS = 600
 MAX_FRAMES = RATE * MAX_SECONDS
-DEFAULT_NAMES = ("tick.wav", "ding.wav", "chime.wav")
+DEFAULT_NAMES = ("tick.wav", "minute.wav", "5min.wav", "chime.wav")
 
 WAVE_MAPPER = 0xFFFFFFFF  # Default playback device.
 CALLBACK_EVENT = 0x50000
@@ -72,14 +72,61 @@ def pcm16(sample):
     return int(max(-32768, min(32767, sample)))
 
 
+def make_clicks():
+    noise = Random(47)
+
+    def click(pitch, gain):
+        clip = array("h")
+        for frame in range(RATE // 56):
+            t = frame / RATE
+            body = sin(2 * pi * pitch * t) + 0.45 * sin(2 * pi * 3250 * t)
+            crack = noise.uniform(-1, 1) * exp(-730 * t)
+            clip.append(pcm16(gain * (8200 * body * exp(-340 * t) + 12500 * crack)))
+        return clip
+
+    minor = click(1680, 0.45)
+    major = click(1460, 1.0)
+    # A quartz movement gives a tiny impulse as the gear advances and settles.
+    second = array("h", [0]) * round(RATE * 0.023)
+    for delay, pitch, gain in ((0, 2840, 1190), (0.008, 2140, 620)):
+        start = round(RATE * delay)
+        for i in range(start, len(second)):
+            t = (i - start) / RATE
+            tick = sin(2 * pi * pitch * t) + 0.42 * sin(2 * pi * 3970 * t)
+            second[i] += pcm16(gain * (tick + noise.uniform(-0.55, 0.55)) * exp(-535 * t))
+    return second, minor, major
+
+
+SECOND, MINUTE, FIVE_MINUTES = make_clicks()
+
+
+def button_click():
+    # A latch snaps over, followed by the short, damped stop of the knob.
+    noise = Random(23)
+    samples = array("h", [0]) * round(RATE * 0.048)
+    for delay, pitch, level in ((0, 2240, 6800), (0.016, 935, 13400), (0.019, 1640, 3800)):
+        start = round(RATE * delay)
+        for i in range(start, len(samples)):
+            t = (i - start) / RATE
+            phase = 2 * pi * pitch * t
+            snap = noise.uniform(-1, 1) * exp(-1050 * t)
+            stop = (sin(phase) + 0.48 * sin(2.57 * phase)) * exp(-425 * t)
+            samples[i] = pcm16(samples[i] + level * (snap + stop))
+    return samples
+
+
+BUTTON = button_click()
+
+
 def default_tone(index):
-    duration = (0.055, 0.24, 0.55)[index]
+    if index < 3:
+        return (SECOND, MINUTE, FIVE_MINUTES)[index]
     samples = array("h")
-    for sample in range(int(RATE * duration)):
+    for sample in range(int(RATE * 0.55)):
         t = sample / RATE
-        phase = t - 0.25 if index == 2 and t >= 0.25 else t
-        length = (0.25 if t < 0.25 else 0.30) if index == 2 else duration
-        frequency = (1200, 880, 659.25 if t < 0.25 else 880)[index]
+        phase = t if t < 0.25 else t - 0.25
+        length = 0.25 if t < 0.25 else 0.30
+        frequency = 659.25 if t < 0.25 else 880
         envelope = min(1, phase / 0.005) * max(0, 1 - phase / length)
         samples.append(int(sin(2 * pi * frequency * phase) * envelope * 11000))
     return samples
@@ -128,7 +175,7 @@ def decode_file(path):
 
 class Clips:
     def __init__(self):
-        self.cache = [None] * 3
+        self.cache = [None] * len(DEFAULT_NAMES)
 
     def get(self, index, path):
         key = ("", 0, 0)
@@ -141,7 +188,8 @@ class Clips:
         samples = decode_file(path) if path else default_tone(index)
         if not samples:
             raise ValueError("음원에 재생할 소리가 없습니다.")
-        edge = min(88, len(samples) // 2)
+        # Preserve the sharp attack of the built-in mechanical clicks.
+        edge = min(88, len(samples) // 2) if path or index == 3 else 0
         for i in range(edge):
             samples[i] = int(samples[i] * i / edge)
             samples[-1 - i] = int(samples[-1 - i] * i / edge)
@@ -173,11 +221,12 @@ class Mixer:
             if self.remaining is not None and self.remaining >= 0:
                 if self.remaining == 0:
                     self.voice = -1
-                    self.trigger(2)
+                    self.trigger(3)
                 elif self.remaining != self.initial and self.remaining % RATE == 0:
                     if self.remaining % (60 * RATE) == 0:
                         self.voice = -1
-                        self.trigger(1)
+                        five = self.remaining % (300 * RATE) == 0
+                        self.trigger(2 if five and self.clips[2] is not None and self.volumes[2] else 1)
                     else:
                         self.trigger(0)
                 length = min(length, self.remaining % RATE or RATE)
@@ -286,24 +335,15 @@ class Ratchet:
     """Queue short pawl impacts for each notch, with a bounded tail on fast flicks."""
 
     def __init__(self):
-        noise = Random(47)
-        self.clicks = []
-        for pitch in (1460, 1680, 1580):
-            clip = array("h")
-            for frame in range(RATE // 56):
-                t = frame / RATE
-                body = sin(2 * pi * pitch * t) + 0.45 * sin(2 * pi * 3250 * t)
-                crack = noise.uniform(-1, 1) * exp(-730 * t)
-                clip.append(pcm16(8200 * body * exp(-340 * t) + 12500 * crack))
-            self.clicks.append(clip)
-        self.queue = Queue(maxsize=6)
-        self.index = 0
+        self.queue = deque(maxlen=6)
         self.playing = array("h")
 
-    def turn(self, count):
-        for _ in range(min(count, self.queue.maxsize - self.queue.qsize())):
-            self.queue.put_nowait(self.clicks[self.index])
-            self.index = (self.index + 1) % len(self.clicks)
+    def press(self):
+        self.queue.clear()
+        self.queue.append(BUTTON)
+
+    def turn(self, minute):
+        self.queue.append(FIVE_MINUTES if minute % 5 == 0 else MINUTE)
 
     def render(self, count):
         block = array("h", [0]) * count
@@ -311,8 +351,8 @@ class Ratchet:
         while offset < count:
             if not self.playing:
                 try:
-                    self.playing = self.queue.get_nowait()
-                except Empty:
+                    self.playing = self.queue.popleft()
+                except IndexError:
                     break
             length = min(count - offset, len(self.playing))
             block[offset:offset + length] = self.playing[:length]

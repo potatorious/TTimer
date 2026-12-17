@@ -11,7 +11,7 @@ import traceback
 from PIL import ImageTk
 
 from . import settings
-from .dial import CASE, CENTER, HUB, SIZE, Dial
+from .dial import CASE, CENTER, DESIGN_SIZE, HANDLE_RADIUS, HUB, SIZE, Dial
 from .audio import Clips, DEFAULT_NAMES, Mixer, RATE, Ratchet, WaveOutput
 from .taskbar import APP_NAME, TaskbarTab, identify_process
 
@@ -108,9 +108,9 @@ class TimerWindow:
         self.slider_images = None
         self.started = None
         self.base = 45 * 60
-        self.tail_until = self.turn_device = self.turn_timeout = None
+        self.tail_until = None
         self.clicks = Ratchet()
-        self.ratchet_on = tk.BooleanVar(root, settings.load_ratchet())
+        self.click_device = self.click_timeout = None
         self.turning = self.hub_pressed = False
         self.drag = self.last_drawing = self.draw_id = self.ui_timer = None
         root.title(APP_NAME)
@@ -138,7 +138,6 @@ class TimerWindow:
         root.bind("<space>", lambda _: self.toggle())
         root.bind("<Key-r>", lambda _: self.reset())
         root.bind("<Key-R>", lambda _: self.reset())
-        root.bind("<Escape>", lambda _: self.close())
         root.bind("<FocusIn>", self.redirect_focus)
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.tick()
@@ -153,12 +152,10 @@ class TimerWindow:
         for size in (100, 125, 150, 200):
             size_menu.add_radiobutton(label=f"{size}%", variable=self.size_value, value=size, command=self.change_size)
         self.menu.add_cascade(label="크기", menu=size_menu)
-        self.menu.add_checkbutton(label="다이얼 소리", variable=self.ratchet_on,
-                                  command=lambda: settings.save_ratchet(self.ratchet_on.get()))
         self.menu.add_command(label="소리 설정…", command=self.edit_sounds)
         self.sound_menu = self.menu.index("end")
         self.menu.add_separator()
-        self.menu.add_command(label="종료", accelerator="Esc", command=self.close)
+        self.menu.add_command(label="종료", command=self.close)
 
     def show_menu(self, event):
         try:
@@ -175,7 +172,7 @@ class TimerWindow:
         self.hwnd = user.GetAncestor(self.root.winfo_id(), 2)
         self.position(self.x, self.y, clamp=True)
         keep_above(self.hwnd, self.pinned.get())
-        diameter = round(108 * self.zoom)
+        diameter = round(108 * self.width / DESIGN_SIZE)
         region = gdi.CreateRoundRectRgn(0, 0, self.width, self.height, diameter, diameter)
         if region and not user.SetWindowRgn(self.hwnd, region, True):
             gdi.DeleteObject(region)
@@ -212,8 +209,8 @@ class TimerWindow:
         self.save_position()
 
     def dial_position(self, event):
-        dx = event.x / self.zoom - CENTER
-        dy = event.y / self.zoom - CENTER
+        dx = event.x * DESIGN_SIZE / self.width - CENTER
+        dy = event.y * DESIGN_SIZE / self.height - CENTER
         angle = atan2(-dx, -dy) % tau
         return hypot(dx, dy), angle * 60 / tau
 
@@ -223,13 +220,13 @@ class TimerWindow:
             return
         self.root.focus_force()
         radius, minute = self.dial_position(event)
-        if radius > 108:
+        if radius > HANDLE_RADIUS:
             self.drag = event.x_root, event.y_root, self.x, self.y
             return
-        if radius <= HUB + 3:
+        if radius <= HUB:
             self.hub_pressed = True
-            return
-        self.begin_turn(minute)
+        else:
+            self.begin_turn(minute)
 
     def begin_turn(self, minute):
         current = self.remaining()
@@ -242,28 +239,27 @@ class TimerWindow:
         elif minute < 0.5 and current > 3570:
             minute += 60
         self.angle = minute
-        self.set_dial(round(minute), clicks=1 if round(current / 60) != round(minute) else 0)
+        value = max(0, min(60, round(minute)))
+        if value != round(current / 60):
+            self.clicks.turn(value)
+            self.play_clicks()
+        self.base = value * 60
 
-    def set_dial(self, minutes, clicks):
-        minutes = max(0, min(60, minutes))
-        self.base = minutes * 60
-        if clicks and self.ratchet_on.get():
-            self.clicks.turn(clicks)
-            try:
-                if self.turn_device is None:
-                    self.turn_device = WaveOutput(self.clicks)
-                if self.turn_timeout is not None:
-                    self.root.after_cancel(self.turn_timeout)
-                self.turn_timeout = self.root.after(300, self.stop_turn_sound)
-            except OSError:
-                self.stop_turn_sound()
-        self.request_draw()
+    def play_clicks(self):
+        try:
+            if self.click_device is None:
+                self.click_device = WaveOutput(self.clicks)
+            if self.click_timeout is not None:
+                self.root.after_cancel(self.click_timeout)
+            self.click_timeout = self.root.after(350, self.stop_clicks)
+        except OSError:
+            self.stop_clicks()
 
-    def stop_turn_sound(self):
-        self.turn_timeout = None
-        if self.turn_device is not None:
-            self.turn_device.close()
-            self.turn_device = None
+    def stop_clicks(self):
+        self.click_timeout = None
+        if self.click_device is not None:
+            self.click_device.close()
+            self.click_device = None
         self.clicks = Ratchet()
 
     def move(self, event):
@@ -272,8 +268,9 @@ class TimerWindow:
             self.position(window_x + event.x_root - pointer_x, window_y + event.y_root - pointer_y)
             return
         radius, minute = self.dial_position(event)
-        self.bar.configure(cursor="fleur" if radius > 108 and not self.turning else "hand2")
-        if self.hub_pressed and radius > HUB + 3:
+        cursor = "hand2" if self.turning or radius <= HANDLE_RADIUS else "fleur"
+        self.bar.configure(cursor=cursor)
+        if self.hub_pressed and radius > HUB:
             self.hub_pressed = False
             self.begin_turn(minute)
         elif self.turning and radius > HUB:
@@ -281,9 +278,14 @@ class TimerWindow:
             self.previous_angle = minute
             self.angle = max(0, min(60, self.angle + delta))
             value = round(self.angle)
-            distance = abs(value - int(self.base / 60))
-            if distance:
-                self.set_dial(value, distance)
+            previous = self.base // 60
+            if value != previous:
+                step = 1 if value > previous else -1
+                for mark in range(previous + step, value + step, step):
+                    self.clicks.turn(mark)
+                self.play_clicks()
+                self.base = value * 60
+                self.request_draw()
 
     def release(self, event):
         if self.drag is not None:
@@ -293,11 +295,11 @@ class TimerWindow:
         elif self.turning:
             self.turning = False
             self.last_drawing = None
-            if self.base:
-                self.toggle()
+            self.request_draw()
         elif self.hub_pressed:
             self.hub_pressed = False
-            self.toggle()
+            if self.dial_position(event)[0] <= HUB:
+                self.toggle()
 
     def remaining(self):
         if self.started is None:
@@ -312,7 +314,7 @@ class TimerWindow:
 
     def start_output(self):
         self.stop_output()
-        clips = [None] * 3
+        clips = [None] * len(self.channels)
         failed = False
         for index, channel in enumerate(self.channels):
             if channel.enabled and channel.volume:
@@ -320,7 +322,7 @@ class TimerWindow:
                     clips[index] = self.clips.get(index, channel.path)
                 except (OSError, ValueError):
                     failed = True
-        self.finish_duration = len(clips[2]) / RATE if clips[2] is not None else 0
+        self.finish_duration = len(clips[-1]) / RATE if clips[-1] is not None else 0
         remaining = self.remaining()
         if remaining > 0 and any(clip is not None for clip in clips):
             mixer = Mixer(clips, [channel.volume for channel in self.channels], max(1, round(remaining * RATE)))
@@ -342,6 +344,9 @@ class TimerWindow:
             self.started = perf_counter()
         else:
             self.stop_output()
+            return
+        self.clicks.press()
+        self.play_clicks()
         self.draw()
 
     def reset(self):
@@ -397,10 +402,10 @@ class TimerWindow:
     def close(self):
         if self.dialog is not None:
             self.dialog.close()
-        for callback in (self.ui_timer, self.draw_id, self.turn_timeout):
+        for callback in (self.ui_timer, self.draw_id, self.click_timeout):
             if callback is not None:
                 self.root.after_cancel(callback)
-        self.stop_turn_sound()
+        self.stop_clicks()
         self.stop_output()
         self.save_position()
         self.taskbar.close()
@@ -436,12 +441,12 @@ class SoundDialog:
         self.rows: list[SoundRow] = []
         self.configure_controls()
         area = work_area(owner.x, owner.y, owner.width, owner.height)
-        width, height = self.px(420), self.px(296)
+        width, height = self.px(420), self.px(376)
         window.geometry(f"{width}x{height}")
-        for index, name in enumerate(("매초", "매분", "종료")):
+        for index, name in enumerate(("매초", "매분", "5분", "종료")):
             self.add_row(index, name)
-        self.place(self.button(window, "취소", self.close), 238, 258, 82, 26)
-        self.place(self.button(window, "저장", self.save, YELLOW, DIALOG), 326, 258, 82, 26)
+        self.place(self.button(window, "취소", self.close), 238, 338, 82, 26)
+        self.place(self.button(window, "저장", self.save, YELLOW, DIALOG), 326, 338, 82, 26)
         window.bind("<Escape>", lambda _: self.close())
         window.bind("<Return>", lambda _: self.save())
         window.protocol("WM_DELETE_WINDOW", self.close)
@@ -561,7 +566,7 @@ class SoundDialog:
             clip = self.owner.clips.get(index, channel.path)
             if not channel.volume:
                 return
-            clips = [None] * 3
+            clips = [None] * len(self.channels)
             clips[index] = clip
             mixer = Mixer(clips, [channel.volume for channel in self.channels])
             mixer.trigger(index)
