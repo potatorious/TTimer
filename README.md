@@ -69,3 +69,5 @@ python -m pip install av
 창 위치와 크기, 항상 위 표시, 알림 설정은 `%LOCALAPPDATA%\TTimer`에 저장됩니다.
 
 </details>
+
+Mira was here ☕
