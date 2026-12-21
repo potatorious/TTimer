@@ -70,9 +70,12 @@ foreach ($name in "python$tag.dll", "python3.dll", "vcruntime140.dll", "vcruntim
     Move-Item (Join-Path $runtime $name) $stage
 }
 
-# Drop what TTimer never loads: the console launcher, SSL, hashing, SQLite, MSI.
+# Drop what TTimer never loads: the console launcher, networking, SSL, hashing,
+# SQLite, MSI, asyncio, multiprocessing, decimal, time zones and winsound.
 $unused = "python.exe", "python.cat", "python$tag._pth", "_ssl.pyd", "libssl-3.dll",
-          "_hashlib.pyd", "libcrypto-3.dll", "_sqlite3.pyd", "sqlite3.dll", "_msi.pyd"
+          "_hashlib.pyd", "libcrypto-3.dll", "_sqlite3.pyd", "sqlite3.dll", "_msi.pyd",
+          "_socket.pyd", "select.pyd", "_asyncio.pyd", "_overlapped.pyd", "_queue.pyd",
+          "_multiprocessing.pyd", "_decimal.pyd", "_zoneinfo.pyd", "_wmi.pyd", "winsound.pyd"
 $unused | ForEach-Object { Remove-Item (Join-Path $runtime $_) -ErrorAction SilentlyContinue }
 
 # 2. Tkinter: the extension and Tcl/Tk DLLs, their script libraries and the package.
@@ -85,6 +88,8 @@ foreach ($name in "tcl8", "tcl8.6", "tk8.6") {
 }
 Copy-Item (Join-Path $base "Lib\tkinter") (Join-Path $runtime "Lib") -Recurse
 Remove-Item (Join-Path $runtime "Lib\tkinter\test") -Recurse -Force -ErrorAction SilentlyContinue
+# Tk's demo programs and Tcl's time zone database (TTimer never formats Tcl clocks).
+Remove-Item (Join-Path $runtime "tcl\tk8.6\demos"), (Join-Path $runtime "tcl\tcl8.6\tzdata") -Recurse -Force
 
 # Every binary that came from Python must carry a valid signature.
 $binaries = Get-ChildItem $stage, $runtime -File | Where-Object Extension -in ".exe", ".dll", ".pyd"
@@ -104,6 +109,9 @@ if (Test-Path $unpacked) { Remove-Item $unpacked -Recurse -Force }
 Expand-Zip $wheel.FullName $unpacked
 Copy-Item (Join-Path $unpacked "PIL") (Join-Path $runtime "Lib") -Recurse
 Remove-Item $unpacked -Recurse -Force
+# AVIF and WebP support; Pillow treats both as optional, and TTimer opens neither.
+Get-ChildItem (Join-Path $runtime "Lib\PIL") -Filter *.pyd |
+    Where-Object Name -match "^_(avif|webp)\." | Remove-Item
 
 # 4. TTimer itself and the module that starts it.
 $app = Join-Path $runtime "app"
