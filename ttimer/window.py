@@ -138,6 +138,7 @@ class TimerWindow:
         root.bind("<space>", lambda _: self.toggle())
         root.bind("<Key-r>", lambda _: self.reset())
         root.bind("<Key-R>", lambda _: self.reset())
+        root.bind("<Escape>", lambda _: self.close())
         root.bind("<FocusIn>", self.redirect_focus)
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.tick()
@@ -155,7 +156,7 @@ class TimerWindow:
         self.menu.add_command(label="소리 설정…", command=self.edit_sounds)
         self.sound_menu = self.menu.index("end")
         self.menu.add_separator()
-        self.menu.add_command(label="종료", command=self.close)
+        self.menu.add_command(label="종료", accelerator="Esc", command=self.close)
 
     def show_menu(self, event):
         try:
