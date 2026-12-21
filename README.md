@@ -14,6 +14,14 @@
 
 ## 설치와 실행
 
+### Python 없이 실행하기
+
+[Releases](https://github.com/potatorious/TTimer/releases/latest)에서 **TTimer-portable.zip**을 받아 원하는 곳에 압축을 풀고, 풀린 **TTimer** 폴더의 **TTimer.exe**를 실행하세요. Python을 따로 설치할 필요가 없습니다.
+
+TTimer.exe는 Python 공식 배포판에 들어 있는 서명된 실행 파일이라 Smart App Control이 켜져 있어도 실행됩니다. 파일 탐색기에서는 Python 아이콘으로 보이지만, 실행하면 창과 작업표시줄에는 TTimer 아이콘이 표시됩니다. 이 버전에서 사용자 음원은 WAV 파일만 쓸 수 있습니다.
+
+### Python으로 실행하기
+
 Windows에서 Tkinter가 포함된 **Python 3.12 이상**을 사용합니다. [소스 ZIP](https://github.com/potatorious/TTimer/archive/refs/heads/main.zip)을 받아 압축을 풀거나 Git으로 복제하세요.
 
 ```powershell
@@ -67,6 +75,19 @@ python -m pip install av
 ```
 
 창 위치와 크기, 항상 위 표시, 알림 설정은 `%LOCALAPPDATA%\TTimer`에 저장됩니다.
+
+</details>
+
+<details>
+<summary>Python 없이 실행되는 ZIP 만들기</summary>
+
+Python 공식 임베디드 패키지, Tkinter, Pillow, TTimer 소스를 묶어 `dist\TTimer-portable.zip`을 만듭니다. 같은 버전(기본값 3.12.10)의 64비트 Python이 설치되어 있어야 하며, 처음 실행할 때 인터넷 연결이 필요합니다.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\build-portable.ps1
+```
+
+스크립트는 받은 패키지의 SHA-256과 서명을 확인합니다. Python 버전을 바꿀 때는 `-PythonVersion`과 `-EmbedSha256`을 함께 지정하세요. Pillow는 출시된 지 시간이 좀 지난 버전을 쓰는 편이 안전합니다. 서명이 없는 Pillow 파일은 Smart App Control이 평판으로 판단하는데, 갓 나온 버전은 평판이 아직 쌓이지 않았을 수 있습니다.
 
 </details>
 
