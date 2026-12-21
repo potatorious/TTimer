@@ -16,7 +16,7 @@
 
 ### Python 없이 실행하기
 
-[Releases](https://github.com/potatorious/TTimer/releases/latest)에서 **TTimer-portable.zip**을 받아 원하는 곳에 압축을 풀고, 풀린 **TTimer** 폴더의 **TTimer.exe**를 실행하세요. Python을 따로 설치할 필요가 없습니다.
+[Releases](https://github.com/potatorious/TTimer/releases/latest)에서 **TTimer-portable.zip**을 받아 원하는 곳에 압축을 풀고, 풀린 **TTimer** 폴더의 **TTimer.exe**를 실행하세요. Python을 따로 설치할 필요가 없습니다. 함께 있는 DLL 파일과 **runtime** 폴더는 실행에 필요하니 지우거나 옮기지 마세요.
 
 TTimer.exe는 Python 공식 배포판에 들어 있는 서명된 실행 파일이라 Smart App Control이 켜져 있어도 실행됩니다. 파일 탐색기에서는 Python 아이콘으로 보이지만, 실행하면 창과 작업표시줄에는 TTimer 아이콘이 표시됩니다. 이 버전에서 사용자 음원은 WAV 파일만 쓸 수 있습니다.
 

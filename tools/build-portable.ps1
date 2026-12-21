@@ -61,27 +61,33 @@ if ($hash -ne $EmbedSha256) {
     Remove-Item $embed
     throw "$embedName has SHA-256 $hash, not the expected $EmbedSha256."
 }
-Expand-Zip $embed $stage
+# Everything goes in runtime\, except what Windows must find next to the launcher:
+# the launcher itself, the DLLs it loads at startup and the search-path file.
+$runtime = Join-Path $stage "runtime"
+Expand-Zip $embed $runtime
+Move-Item (Join-Path $runtime "pythonw.exe") (Join-Path $stage "TTimer.exe")
+foreach ($name in "python$tag.dll", "python3.dll", "vcruntime140.dll", "vcruntime140_1.dll") {
+    Move-Item (Join-Path $runtime $name) $stage
+}
 
 # Drop what TTimer never loads: the console launcher, SSL, hashing, SQLite, MSI.
-$unused = "python.exe", "python.cat", "_ssl.pyd", "libssl-3.dll", "_hashlib.pyd",
-          "libcrypto-3.dll", "_sqlite3.pyd", "sqlite3.dll", "_msi.pyd"
-$unused | ForEach-Object { Remove-Item (Join-Path $stage $_) -ErrorAction SilentlyContinue }
-Rename-Item (Join-Path $stage "pythonw.exe") "TTimer.exe"
+$unused = "python.exe", "python.cat", "python$tag._pth", "_ssl.pyd", "libssl-3.dll",
+          "_hashlib.pyd", "libcrypto-3.dll", "_sqlite3.pyd", "sqlite3.dll", "_msi.pyd"
+$unused | ForEach-Object { Remove-Item (Join-Path $runtime $_) -ErrorAction SilentlyContinue }
 
 # 2. Tkinter: the extension and Tcl/Tk DLLs, their script libraries and the package.
 foreach ($name in "_tkinter.pyd", "tcl86t.dll", "tk86t.dll", "zlib1.dll") {
-    Copy-Item (Join-Path $base "DLLs\$name") $stage
+    Copy-Item (Join-Path $base "DLLs\$name") $runtime
 }
-New-Item -ItemType Directory (Join-Path $stage "tcl"), (Join-Path $stage "Lib") | Out-Null
+New-Item -ItemType Directory (Join-Path $runtime "tcl"), (Join-Path $runtime "Lib") | Out-Null
 foreach ($name in "tcl8", "tcl8.6", "tk8.6") {
-    Copy-Item (Join-Path $base "tcl\$name") (Join-Path $stage "tcl") -Recurse
+    Copy-Item (Join-Path $base "tcl\$name") (Join-Path $runtime "tcl") -Recurse
 }
-Copy-Item (Join-Path $base "Lib\tkinter") (Join-Path $stage "Lib") -Recurse
-Remove-Item (Join-Path $stage "Lib\tkinter\test") -Recurse -Force -ErrorAction SilentlyContinue
+Copy-Item (Join-Path $base "Lib\tkinter") (Join-Path $runtime "Lib") -Recurse
+Remove-Item (Join-Path $runtime "Lib\tkinter\test") -Recurse -Force -ErrorAction SilentlyContinue
 
 # Every binary that came from Python must carry a valid signature.
-$binaries = Get-ChildItem $stage -File | Where-Object Extension -in ".exe", ".dll", ".pyd"
+$binaries = Get-ChildItem $stage, $runtime -File | Where-Object Extension -in ".exe", ".dll", ".pyd"
 $unsigned = $binaries | Where-Object { (Get-AuthenticodeSignature $_.FullName).Status -ne "Valid" }
 if ($unsigned) { throw "Not validly signed: $($unsigned.Name -join ', ')" }
 
@@ -96,18 +102,18 @@ $wheel = Get-ChildItem $wheels -Filter *.whl | Select-Object -First 1
 $unpacked = Join-Path $work "pillow"
 if (Test-Path $unpacked) { Remove-Item $unpacked -Recurse -Force }
 Expand-Zip $wheel.FullName $unpacked
-Copy-Item (Join-Path $unpacked "PIL") (Join-Path $stage "Lib") -Recurse
+Copy-Item (Join-Path $unpacked "PIL") (Join-Path $runtime "Lib") -Recurse
 Remove-Item $unpacked -Recurse -Force
 
 # 4. TTimer itself and the module that starts it.
-$app = Join-Path $stage "app"
+$app = Join-Path $runtime "app"
 New-Item -ItemType Directory $app | Out-Null
 Copy-Item (Join-Path $root "ttimer"), (Join-Path $root "assets") $app -Recurse
 Copy-Item (Join-Path $root "TTimer.pyw"), (Join-Path $PSScriptRoot "portable\sitecustomize.py") $app
 Get-ChildItem $stage -Recurse -Directory -Filter __pycache__ | Remove-Item -Recurse -Force
 
 # Search path: the standard library, the runtime folder, Tkinter and Pillow, TTimer.
-$pth = "python$tag.zip", ".", "Lib", "app", "import site"
+$pth = "runtime\python$tag.zip", "runtime", "runtime\Lib", "runtime\app", "import site"
 Set-Content (Join-Path $stage "python$tag._pth") $pth -Encoding Ascii
 
 # 5. The ZIP, holding one TTimer folder.

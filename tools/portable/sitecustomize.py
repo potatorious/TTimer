@@ -10,6 +10,10 @@ from pathlib import Path
 import sys
 
 if Path(sys.executable).stem.lower() == "ttimer":
+    # Tcl/Tk's script libraries sit in runtime\tcl, not where _tkinter looks by default.
+    tcl = Path(__file__).resolve().parents[1] / "tcl"
+    os.environ["TCL_LIBRARY"] = str(tcl / "tcl8.6")
+    os.environ["TK_LIBRARY"] = str(tcl / "tk8.6")
     try:
         from ttimer.window import main
 
